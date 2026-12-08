@@ -260,6 +260,10 @@ TEST_DEFAULTS = {"when_full": "refuse", "replace_min_hold_hours": 0.0,
                  #            "5,6" = weekend; 0 = Monday), in local time
                  #            UTC + skip_tz_hours (5.5 = Sri Lanka)
                  "skip_days": "", "skip_tz_hours": 0.0,
+                 # skip_hourly_neg_funding  1: no gainer entry when the coin's last
+                 #     funding settlement before entry was negative AND came 1h
+                 #     after the one before (Binance had moved it to hourly funding)
+                 "skip_hourly_neg_funding": 0,
                  # pyramiding: add pyramid_frac of the first size when the trade is
                  # up pyramid_at percent (e.g. "20,40"); every part shares the
                  # ladder stop. Returns stay relative to the first size.
@@ -1957,6 +1961,12 @@ class Account:
         def open_(sym, t):
             nonlocal peak
             clock[0] = max(clock[0], t)
+            if tst["skip_hourly_neg_funding"]:
+                fu = self.o.m.funding(sym)
+                if fu:
+                    k = bisect.bisect_right(fu[0], t) - 1
+                    if k >= 1 and fu[1][k] < 0 and round((fu[0][k] - fu[0][k - 1]) / H) == 1:
+                        return skip("test: hourly negative funding")
             if skip_days:
                 wd = dt.datetime.fromtimestamp(t / 1000 + float(tst["skip_tz_hours"]) * 3600,
                                                dt.timezone.utc).weekday()
