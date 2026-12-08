@@ -265,7 +265,7 @@ class Engine:
     def position_for(self, symbol: str) -> "ActivePosition | None":
         return self.book.get(symbol)
 
-    def opened_ms_for(self, symbol: str) -> int:
+    def opened_ms_for(self, symbol: str, amt: float = 0.0) -> int:
         """
         When the position currently open on `symbol` was first opened.
 
@@ -276,11 +276,32 @@ class Engine:
         one last took the running quantity away from flat.
 
         Returns 0 when it cannot be determined; the caller falls back.
+
+        With amt (the signed positionAmt now open), walk BACKWARD from it
+        instead: the fill that brings the running quantity back to flat is the
+        opening fill. userTrades without a start time returns only the last 7
+        days, so a forward walk can start mid-way through an earlier round trip
+        whose opening buy fell outside the window; its closing sell then looks
+        like an opening, and that earlier trade's P&L is booked onto this one
+        (EULUSDT, 2026-12-08: -5.27 booked for a -1.58 trade).
         """
         try:
             fills = self.api.user_trades(symbol)
         except BinanceError as e:
             log.warning("could not date the open position on %s: %s", symbol, e)
+            return 0
+
+        if amt:
+            running = float(amt)
+            for f in sorted(fills, key=lambda r: int(r.get("time") or 0), reverse=True):
+                try:
+                    qty = float(f["qty"])
+                    when = int(f["time"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                running -= qty if f.get("side") == "BUY" else -qty
+                if abs(running) < 1e-9 * max(1.0, abs(float(amt))):
+                    return when
             return 0
 
         running, opened = 0.0, 0
@@ -379,7 +400,7 @@ class Engine:
             stop_order_id=(stop_o or {}).get("clientOrderId", ""),
             tp_order_id=(tp_o or {}).get("clientOrderId", ""),
             tag=f"adopted-{symbol}",
-            opened_ms=(self.opened_ms_for(symbol)
+            opened_ms=(self.opened_ms_for(symbol, amt)
                        or int(row.get("updateTime") or 0)),
             # 1R, or RISK_UNKNOWN -- see adopted_risk above. The stop as
             # adopted is pinned too, but it is consulted only when the gap

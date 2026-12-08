@@ -432,6 +432,17 @@ class TestAdoptedPositionsAreDatedCorrectly(unittest.TestCase):
         e = _restarted()
         self.assertEqual(e.opened_ms_for("INJUSDT"), 1788809430824)
 
+    def test_a_round_trip_cut_by_the_7_day_window_is_not_mistaken(self):
+        """EULUSDT 2026-12-08: the earlier trade's opening buy was older than
+        userTrades' 7-day default, so its closing sell looked like an open."""
+        e = _restarted()
+        e.api.user_trades = lambda symbol, start_ms=None, limit=1000: [
+            {"time": 1000, "side": "SELL", "qty": "18.3", "realizedPnl": "-3.6"},
+            {"time": 2000, "side": "BUY", "qty": "25", "realizedPnl": "0"},
+        ]
+        self.assertEqual(e.opened_ms_for("EULUSDT", 25.0), 2000)
+        self.assertEqual(e.opened_ms_for("EULUSDT", 7.0), 0)   # cannot date: fall back
+
     def test_an_earlier_round_trip_is_not_counted_on_close(self):
         e = _restarted()
         e.adopt_open_positions()
